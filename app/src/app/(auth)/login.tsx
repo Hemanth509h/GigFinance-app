@@ -47,7 +47,6 @@ export default function Login() {
         try {
             await login(form.email, form.password);
             toast.success("Signed in successfully.");
-            console.log("Login success");
             router.replace("/");
         } catch (err: any) {
             const message = err?.response?.data?.message || "Login failed. Please try again.";

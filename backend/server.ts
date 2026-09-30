@@ -46,18 +46,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
 app.use(express.json());
 
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const start = Date.now();
-
-  res.on("finish", () => {
-    console.log(
-      `[${new Date().toLocaleTimeString()}] ${req.method} ${req.originalUrl} → ${res.statusCode} (${Date.now() - start}ms)`,
-    );
-  });
-
-  next();
-});
-
 // Public health checks (Render port / health probes) — no auth, no DB.
 app.get("/", (_req: Request, res: Response) => {
   res.status(200).json({ status: "ok" });
@@ -75,10 +63,6 @@ async function connectDatabase(): Promise<void> {
       throw new Error("MONGODB_URI must be set in production.");
     }
 
-    console.log(
-      "MONGODB_URI not set, starting in-memory MongoDB for development...",
-    );
-
     const { MongoMemoryServer } = await import("mongodb-memory-server");
     const mongod = await MongoMemoryServer.create({
       binary: {
@@ -87,13 +71,9 @@ async function connectDatabase(): Promise<void> {
     });
 
     uri = mongod.getUri();
-
-    console.log("In-memory MongoDB started at", uri);
   }
 
   await mongoose.connect(uri);
-
-  console.log("Connected to MongoDB");
 }
 
 // ================================
@@ -136,11 +116,6 @@ async function start(): Promise<void> {
       resolve();
     });
   });
-
-  const address = server.address();
-  console.log(
-    `Server listening on 0.0.0.0:${typeof address === "object" && address ? address.port : PORT}`,
-  );
 
   await connectDatabase();
 }

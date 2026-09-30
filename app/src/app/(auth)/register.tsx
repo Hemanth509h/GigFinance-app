@@ -77,7 +77,6 @@ export default function Register() {
             );
 
             toast.success("Account created successfully.");
-            console.log("Registration success");
             router.replace("/");
         } catch (err: any) {
             const message = err?.response?.data?.message || "Registration failed. Please try again.";
