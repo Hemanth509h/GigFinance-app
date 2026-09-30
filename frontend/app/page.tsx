@@ -490,11 +490,17 @@ const APK_URL =
 function DownloadSection() {
   const [downloaded, setDownloaded] = useState(false);
 
-  const handleDownload = () => {
-    window.open(APK_URL, "_blank", "noopener,noreferrer");
-    setDownloaded(true);
-    setTimeout(() => setDownloaded(false), 5000);
-  };
+ const handleDownload = () => {
+  const link = document.createElement("a");
+  link.href = APK_URL;
+  link.download = "app.apk";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  setDownloaded(true);
+  setTimeout(() => setDownloaded(false), 5000);
+};
 
   return (
     <section id="download" className="py-28 relative overflow-hidden">
