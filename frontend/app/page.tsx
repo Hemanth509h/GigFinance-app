@@ -484,44 +484,16 @@ function HowItWorksSection() {
   );
 }
 
+const APK_URL =
+  "https://github.com/Hemanth509h/GitFinance-app/releases/download/gigfinance-app/gigfinance.apk";
+
 function DownloadSection() {
-  const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const handleDownload = async () => {
-    setDownloading(true);
-    setError(null);
-
-    try {
-      const response = await fetch("/download");
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(
-          payload?.error ||
-            "APK is not available yet. Build the Android release and copy it to frontend/public/gig-finances.apk.",
-        );
-      }
-
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "GigFinances-v1.0.0.apk";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-
-      setDownloaded(true);
-      setTimeout(() => setDownloaded(false), 5000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Download failed.");
-    } finally {
-      setDownloading(false);
-    }
+  const handleDownload = () => {
+    window.open(APK_URL, "_blank", "noopener,noreferrer");
+    setDownloaded(true);
+    setTimeout(() => setDownloaded(false), 5000);
   };
 
   return (
@@ -577,12 +549,9 @@ function DownloadSection() {
           {/* Main download button */}
           <button
             onClick={handleDownload}
-            disabled={downloading}
             className={`group w-full max-w-sm mx-auto flex items-center justify-center gap-3 font-bold text-lg px-8 py-5 rounded-2xl transition-all duration-300 shadow-xl ${
               downloaded
                 ? "bg-green-500 text-white shadow-green-500/30"
-                : downloading
-                ? "bg-emerald-600 text-white cursor-wait shadow-emerald-500/20"
                 : "bg-emerald-500 hover:bg-emerald-400 text-white shadow-emerald-500/30 hover:shadow-emerald-400/50 hover:-translate-y-1"
             }`}
           >
@@ -593,14 +562,6 @@ function DownloadSection() {
                 </svg>
                 Download Started!
               </>
-            ) : downloading ? (
-              <>
-                <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Preparing Download...
-              </>
             ) : (
               <>
                 <svg className="w-5 h-5 group-hover:translate-y-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -610,10 +571,6 @@ function DownloadSection() {
               </>
             )}
           </button>
-
-          {error ? (
-            <p className="text-rose-400 text-sm mt-4 max-w-md mx-auto">{error}</p>
-          ) : null}
 
           <p className="text-slate-500 text-sm mt-4">
             You may need to enable{" "}
