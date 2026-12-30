@@ -485,7 +485,7 @@ function HowItWorksSection() {
 }
 
 const APK_URL =
-  "https://github.com/Hemanth509h/GitFinance-app/releases/download/gigfinance-app/gigfinance.apk";
+  "https://github.com/Hemanth509h/GigFinance-app/releases/latest/download/gigfinance.apk";
 
 function DownloadSection() {
   const [downloaded, setDownloaded] = useState(false);

@@ -2,13 +2,14 @@
   "expo": {
     "name": "Gig Finances",
     "slug": "gig-finances",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "gigfinances",
     "backgroundColor": "#081421",
     "userInterfaceStyle": "dark",
     "android": {
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
