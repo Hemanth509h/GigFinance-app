@@ -23,13 +23,13 @@ import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
+import { formatMoney, isValidDate, localToday } from "../../utils/format";
 
 const Alert = { alert: showAlertToast };
 
-const formToday = () => new Date().toISOString().slice(0, 10);
 function ExpenseForm({ initialData, onSubmit, onCancel }: any) {
   const [data, setData] = useState(() => ({
-    date: initialData?.date?.slice(0, 10) || formToday(),
+    date: initialData?.date?.slice(0, 10) || localToday(),
     category: initialData?.category || "Other",
     amount: String(initialData?.amount || ""),
     merchant: initialData?.merchant || "",
@@ -41,8 +41,8 @@ function ExpenseForm({ initialData, onSubmit, onCancel }: any) {
   const set = (key: string, value: string) =>
     setData((d) => ({ ...d, [key]: value }));
   const submit = async () => {
-    if (!data.date || Number(data.amount) <= 0)
-      return setError("Enter a valid date and amount greater than zero.");
+    if (!isValidDate(data.date) || !(Number(data.amount) > 0))
+      return setError("Enter a real date (YYYY-MM-DD) and an amount greater than zero.");
     setError("");
     setSubmitting(true);
     try {
@@ -166,7 +166,7 @@ export default function Expenses() {
 
   // Month Selector State
   const [selectedMonth, setSelectedMonth] = useState(
-    new Date().toISOString().substring(0, 7), // "YYYY-MM"
+    localToday().slice(0, 7), // "YYYY-MM"
   );
 
   // Modal Form State
@@ -216,7 +216,7 @@ export default function Expenses() {
   // Filtered expenses for selected month
   const filteredExpenses = expenses.filter((exp) => {
     if (!exp || !exp.date) return false;
-    const expMonth = new Date(exp.date).toISOString().substring(0, 7);
+    const expMonth = String(exp.date).slice(0, 7);
     return expMonth === selectedMonth;
   });
 
@@ -241,17 +241,11 @@ export default function Expenses() {
 
   // Average daily calculation (based on days in month or today's date if filtering current month)
   const isCurrentMonth =
-    new Date().toISOString().substring(0, 7) === selectedMonth;
+    localToday().slice(0, 7) === selectedMonth;
   const daysDivider = isCurrentMonth ? Math.max(1, new Date().getDate()) : 30;
   const averageDaily = totalSpend / daysDivider;
 
-  const formatCurrency = (amount: number) => {
-    const value = Number(amount || 0);
-    const locale =
-      currency === "INR" ? "en-IN" : currency === "USD" ? "en-US" : "en-US";
-    const symbol = currency === "INR" ? "₹" : currency === "USD" ? "$" : "$";
-    return symbol + value.toLocaleString(locale, { maximumFractionDigits: 0 });
-  };
+  const formatCurrency = (amount: number) => formatMoney(amount, currency);
 
   const getSelectedMonthName = () => {
     const [year, month] = selectedMonth.split("-");
@@ -304,7 +298,7 @@ export default function Expenses() {
   // CRUD actions
   const handleOpenAddModal = () => {
     setEditingExpense(null);
-    setDateInput(new Date().toISOString().substring(0, 10));
+    setDateInput(localToday());
     setCategoryInput("Other");
     setAmountInput("");
     setMerchantInput("");

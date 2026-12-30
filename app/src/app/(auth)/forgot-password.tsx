@@ -31,8 +31,8 @@ export default function ForgotPassword() {
     setLoading(true);
 
     try {
-      await api.forgotPassword(email);
-      toast.success("Password reset link sent.");
+      const { data } = await api.forgotPassword(email.trim());
+      toast.info(data.message);
       router.replace("/login");
     } catch (err: any) {
       const message = err?.response?.data?.message || "Unable to send reset link.";

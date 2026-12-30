@@ -25,10 +25,10 @@ import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
+import { formatMoney, isValidDate, localToday } from "../../utils/format";
 
 const Alert = { alert: showAlertToast };
 
-const formToday = () => new Date().toISOString().slice(0, 10);
 export type CustomLoanGroup = {
   id: string;
   name: string;
@@ -45,7 +45,7 @@ function LoanForm({ initialData, onSubmit, onCancel }: any) {
       initialData?.principalAmount || initialData?.totalAmount || "",
     ),
     monthlyInterest: String(initialData?.monthlyInterest || "0"),
-    startDate: initialData?.startDate?.slice(0, 10) || formToday(),
+    startDate: initialData?.startDate?.slice(0, 10) || localToday(),
     description: initialData?.description || "",
     status: initialData?.status || "Active",
   }));
@@ -54,8 +54,15 @@ function LoanForm({ initialData, onSubmit, onCancel }: any) {
   const set = (key: string, value: string) =>
     setData((d) => ({ ...d, [key]: value }));
   const submit = async () => {
-    if (!data.lenderName.trim() || Number(data.totalAmount) <= 0)
-      return setError("Enter a lender and a valid loan amount.");
+    if (
+      !data.lenderName.trim() ||
+      !(Number(data.totalAmount) > 0) ||
+      !(Number(data.monthlyInterest || 0) >= 0) ||
+      !isValidDate(data.startDate)
+    )
+      return setError(
+        "Enter a lender, valid amounts, and a real start date (YYYY-MM-DD).",
+      );
     setSubmitting(true);
     try {
       await onSubmit({
@@ -86,7 +93,7 @@ function LoanForm({ initialData, onSubmit, onCancel }: any) {
           placeholder="Amount borrowed"
         />
       </FormField>
-      <FormField label="Monthly interest rate (%)">
+      <FormField label="Monthly interest amount">
         <FormInput
           keyboardType="decimal-pad"
           value={data.monthlyInterest}
@@ -134,7 +141,7 @@ function RepaymentForm({
   formatCurrency,
 }: any) {
   const [data, setData] = useState(() => ({
-    date: initialData?.date?.slice(0, 10) || formToday(),
+    date: initialData?.date?.slice(0, 10) || localToday(),
     amount: String(initialData?.amount || ""),
     method: initialData?.method || "Cash",
     note: initialData?.note || initialData?.description || "",
@@ -151,7 +158,7 @@ function RepaymentForm({
   );
   const submit = async () => {
     const amount = Number(data.amount);
-    if (!data.date || amount <= 0 || amount > remaining)
+    if (!isValidDate(data.date) || !(amount > 0) || amount > remaining)
       return setError(
         amount > remaining
           ? "The repayment cannot exceed the remaining balance."
@@ -218,11 +225,11 @@ function RepaymentForm({
   );
 }
 function InterestForm({ onSubmit, onCancel }: any) {
-  const [data, setData] = useState({ date: formToday(), amount: "", note: "" });
+  const [data, setData] = useState({ date: localToday(), amount: "", note: "" });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submit = async () => {
-    if (!data.date || Number(data.amount) <= 0)
+    if (!isValidDate(data.date) || !(Number(data.amount) > 0))
       return setError("Enter a valid date and interest amount.");
     setSubmitting(true);
     try {
@@ -337,13 +344,7 @@ export default function Loan() {
   const [interestAmountInput, setInterestAmountInput] = useState("");
   const [interestDescriptionInput, setInterestDescriptionInput] = useState("");
 
-  const formatCurrency = (amount: number) => {
-    const value = Number(amount || 0);
-    const locale =
-      currency === "INR" ? "en-IN" : currency === "USD" ? "en-US" : "en-US";
-    const symbol = currency === "INR" ? "₹" : currency === "USD" ? "$" : "$";
-    return symbol + value.toLocaleString(locale, { maximumFractionDigits: 0 });
-  };
+  const formatCurrency = (amount: number) => formatMoney(amount, currency);
 
   const fetchLoans = async () => {
     try {
@@ -365,7 +366,10 @@ export default function Loan() {
     }
   };
 
-  useReloadOnSync(fetchLoans);
+  useReloadOnSync(async () => {
+    await fetchLoans();
+    if (expandedLoanId) await fetchRepayments(expandedLoanId);
+  });
 
   const fetchRepayments = async (loanId: string) => {
     try {
@@ -586,7 +590,7 @@ export default function Loan() {
     setSelectedLoan(null);
     setLenderInput("");
     setLoanAmountInput("");
-    setLoanDateInput(new Date().toISOString().substring(0, 10));
+    setLoanDateInput(localToday());
     setMonthlyInterestInput("0");
     setLoanDescriptionInput("");
     setShowLoanModal(true);
@@ -674,7 +678,7 @@ export default function Loan() {
       setRepaymentMethodInput(repayment.method || "Cash");
       setRepaymentDescriptionInput(repayment.note || "");
     } else {
-      setRepaymentDateInput(new Date().toISOString().substring(0, 10));
+      setRepaymentDateInput(localToday());
       setRepaymentAmountInput("");
       setRepaymentMethodInput("Cash");
       setRepaymentDescriptionInput("");
@@ -749,7 +753,7 @@ export default function Loan() {
   // --- Interest Actions ---
   const handleOpenInterestModal = (loan: any) => {
     setSelectedLoan(loan);
-    setInterestDateInput(new Date().toISOString().substring(0, 10));
+    setInterestDateInput(localToday());
 
     const suggested = Number(loan.monthlyInterest || 0);
 
@@ -862,7 +866,7 @@ export default function Loan() {
               setLoading(true);
               await api.addLoanInterest(loan._id, {
                 amount: interestAmount,
-                date: new Date().toISOString().substring(0, 10),
+                date: localToday(),
                 note: `Quick Monthly Interest`,
               });
               toast.success("Interest charge added.");

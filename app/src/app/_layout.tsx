@@ -7,9 +7,15 @@ import { AuthProvider } from "../context/AuthContext";
 
 function LocalSync() {
   useEffect(() => {
-    return onDataSynced(({ synced, updated, pending, error, authExpired }) => {
+    return onDataSynced(({ synced, updated, pending, error, authExpired, rejected }) => {
       if (error) {
         toast.error(error);
+        return;
+      }
+      if (rejected?.length) {
+        toast.error(
+          `The server refused ${rejected.length === 1 ? "1 change" : `${rejected.length} changes`}: ${rejected[0]}`,
+        );
         return;
       }
       if (pending > 0) {

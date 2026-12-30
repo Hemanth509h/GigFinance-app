@@ -41,7 +41,13 @@ export default function Settings() {
   const { user, refreshUser, logout, endSession } = useAuth();
 
   const handleLogout = async () => {
-    Alert.alert("Logout", "Are you sure you want to log out?", [
+    // Logging out wipes this device, including changes that were never synced.
+    const unsynced = await getPendingOutboxCount();
+    const message =
+      unsynced > 0
+        ? `${unsynced === 1 ? "1 change has" : `${unsynced} changes have`} not been synced and will be lost. Cancel and tap Sync first to keep them.`
+        : "Are you sure you want to log out?";
+    Alert.alert("Logout", message, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Logout",

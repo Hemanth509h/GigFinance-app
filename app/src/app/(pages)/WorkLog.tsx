@@ -23,14 +23,14 @@ import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
+import { formatMoney, isValidDate, localToday } from "../../utils/format";
 
 const Alert = { alert: showAlertToast };
 
-const formToday = () => new Date().toISOString().slice(0, 10);
 
 function WorkEntryForm({ initialData, onSubmit, onCancel }: any) {
   const getInitialData = (entry: any) => ({
-    date: entry?.date?.slice(0, 10) || formToday(),
+    date: entry?.date?.slice(0, 10) || localToday(),
     client: entry?.client || "",
     amount: String(entry?.amount || ""),
     amountPaid: String(entry?.amountPaid || "0"),
@@ -50,23 +50,37 @@ function WorkEntryForm({ initialData, onSubmit, onCancel }: any) {
   }, [initialData]);
 
   const submit = async () => {
+    const amount = Number(data.amount);
+    const amountPaid =
+      data.status === "Paid" ? amount : Number(data.amountPaid || 0);
     if (
-      !data.date ||
+      !isValidDate(data.date) ||
+      (data.status === "Paid" && data.datePaid && !isValidDate(data.datePaid)) ||
       !data.client.trim() ||
-      Number(data.amount) <= 0 ||
-      Number(data.amountPaid) < 0 ||
-      Number(data.amountPaid) > Number(data.amount)
+      !(amount > 0) ||
+      !(amountPaid >= 0) ||
+      amountPaid > amount
     )
-      return setError("Enter a client, date, and valid payment amounts.");
+      return setError(
+        "Enter a client, a real date (YYYY-MM-DD), and valid payment amounts.",
+      );
+    // The status follows the money, so the two can never disagree.
+    const status =
+      amountPaid >= amount
+        ? "Paid"
+        : amountPaid > 0
+          ? "Partially Paid"
+          : "Unpaid";
     setSubmitting(true);
     try {
       await onSubmit({
         ...data,
         client: data.client.trim(),
-        amount: Number(data.amount),
-        amountPaid: Number(data.amountPaid),
+        amount,
+        amountPaid,
+        status,
         datePaid:
-          data.status === "Paid"
+          status === "Paid"
             ? data.datePaid || data.date
             : data.datePaid || undefined,
         description: data.description.trim(),
@@ -185,7 +199,7 @@ export default function WorkLog() {
 
   // Month Selector State
   const [selectedMonth, setSelectedMonth] = useState(
-    new Date().toISOString().substring(0, 7), // "YYYY-MM"
+    localToday().slice(0, 7), // "YYYY-MM"
   );
 
   // Modal Form State
@@ -236,7 +250,7 @@ export default function WorkLog() {
   // Filtered logs for selected month
   const filteredLogs = logs.filter((log) => {
     if (!log || !log.date) return false;
-    const logMonth = new Date(log.date).toISOString().substring(0, 7);
+    const logMonth = String(log.date).slice(0, 7);
     return logMonth === selectedMonth;
   });
 
@@ -251,13 +265,7 @@ export default function WorkLog() {
     return sum + Number(log.amountPaid || 0);
   }, 0);
 
-  const formatCurrency = (amount: number) => {
-    const value = Number(amount || 0);
-    const locale =
-      currency === "INR" ? "en-IN" : currency === "USD" ? "en-US" : "en-US";
-    const symbol = currency === "INR" ? "₹" : currency === "USD" ? "$" : "$";
-    return symbol + value.toLocaleString(locale, { maximumFractionDigits: 0 });
-  };
+  const formatCurrency = (amount: number) => formatMoney(amount, currency);
 
   const getSelectedMonthName = () => {
     const [year, month] = selectedMonth.split("-");
@@ -317,7 +325,7 @@ export default function WorkLog() {
   // CRUD actions
   const handleOpenAddModal = () => {
     setEditingEntry(null);
-    setDateInput(new Date().toISOString().substring(0, 10));
+    setDateInput(localToday());
     setClientInput("");
     setAmountInput("");
     setAmountPaidInput("0");
@@ -429,7 +437,7 @@ export default function WorkLog() {
         ...log,
         status: "Paid",
         amountPaid: log.amount,
-        datePaid: new Date().toISOString().substring(0, 10),
+        datePaid: localToday(),
       };
       await api.updateWorkLog(log._id, payload);
       fetchLogs();

@@ -192,7 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setLoading(true);
     try {
       const previous = await getCached<any>('profile');
-      const response = await api.login(email, password);
+      const response = await api.login(email.trim(), password);
       const token = response.data?.token;
       if (!token) {
         throw new Error('No token returned from login response.');
@@ -224,9 +224,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const register = async (email: string, password: string, name: string) => {
     setLoading(true);
     try {
-      const response = await api.register(email, password, name);
+      const response = await api.register(email.trim(), password, name.trim());
       const token = response.data?.token;
       if (token) {
+        // A new account must not inherit data from whoever used the app before.
+        await clearLocalData();
         await setToken(token);
         const registerUser = normalizeUser(response.data?.user ?? response.data);
         if (registerUser) {

@@ -15,6 +15,8 @@ export type SyncPushResult = {
   synced: number;
   error?: string;
   authExpired?: boolean;
+  /** Messages for changes the server refused and that were dropped. */
+  rejected?: string[];
 };
 
 export type SyncResult = {
@@ -23,6 +25,7 @@ export type SyncResult = {
   pending: number;
   error?: string;
   authExpired?: boolean;
+  rejected?: string[];
 };
 
 const DATABASE_NAME = "gig-finance.db";
@@ -161,6 +164,22 @@ export async function invalidateCache(key: string): Promise<void> {
   await db.runAsync("DELETE FROM cache WHERE key = ?", key);
 }
 
+/** Cache keys on this device that start with the given prefix. */
+export async function getCachedKeys(prefix: string): Promise<string[]> {
+  if (Platform.OS === "web") {
+    return Object.keys(globalThis.localStorage ?? {})
+      .filter((key) => key.startsWith(WEB_PREFIX + prefix))
+      .map((key) => key.slice(WEB_PREFIX.length));
+  }
+  const db = await database();
+  const rows = await db.getAllAsync<{ key: string }>(
+    "SELECT key FROM cache WHERE substr(key, 1, ?) = ?",
+    prefix.length,
+    prefix,
+  );
+  return rows.map((row) => row.key);
+}
+
 /** Wipe cached collections only — keeps the outbox so unsynced edits survive
  * session expiry / re-login. */
 export async function clearLocalCache(): Promise<void> {
@@ -200,7 +219,9 @@ export async function enqueue(
   if (Platform.OS === "web") {
     const key = `${WEB_PREFIX}outbox`;
     const queue: OutboxRow[] = JSON.parse(globalThis.localStorage?.getItem(key) ?? "[]");
-    queue.push({ id: Date.now(), method, url, body: serialized, localId: localId ?? null });
+    // Two changes can share a millisecond; ids must still be unique.
+    const id = Math.max(Date.now(), (queue.at(-1)?.id ?? 0) + 1);
+    queue.push({ id, method, url, body: serialized, localId: localId ?? null });
     globalThis.localStorage?.setItem(key, JSON.stringify(queue));
     return;
   }
@@ -318,6 +339,19 @@ async function replaceLocalId(localId: string, remoteId: string): Promise<void> 
     await setCached(key, next);
   }
 
+  const groups = await getCached<any[]>("custom-loan-groups");
+  if (groups) {
+    await setCached(
+      "custom-loan-groups",
+      groups.map((group) => ({
+        ...group,
+        loanIds: (group.loanIds ?? []).map((id: string) =>
+          id === localId ? remoteId : id,
+        ),
+      })),
+    );
+  }
+
   // Move repayment cache if it was keyed by the temporary loan id.
   const localRepayKey = `loan-repayments:${localId}`;
   const repayments = await getCached<any[]>(localRepayKey);
@@ -349,12 +383,13 @@ async function replaceLocalId(localId: string, remoteId: string): Promise<void> 
 }
 
 /** Replays local mutations in order. Always re-reads the queue head so
- * local→remote id rewrites from earlier posts are picked up. A failed
- * request stays queued for the next sync. */
+ * local→remote id rewrites from earlier posts are picked up. A request that
+ * fails for a temporary reason stays queued for the next sync. */
 export function syncPending(client: AxiosInstance): Promise<SyncPushResult> {
   if (activeSync) return activeSync;
   activeSync = (async () => {
     let synced = 0;
+    const rejected: string[] = [];
     while (true) {
       const items = await outbox();
       if (items.length === 0) break;
@@ -377,16 +412,29 @@ export function syncPending(client: AxiosInstance): Promise<SyncPushResult> {
         await removeOutboxItem(item.id);
         synced += 1;
       } catch (error) {
+        const status = (error as { response?: { status?: number } })?.response
+          ?.status;
+        // Retrying cannot fix these. Kept in the queue, one refused change
+        // would block every later one forever.
+        if (status && [400, 404, 409, 422].includes(status)) {
+          await removeOutboxItem(item.id);
+          // Deleting something already gone is what the user wanted.
+          if (!(item.method === "delete" && status === 404)) {
+            rejected.push(syncFailureMessage(error).message);
+          }
+          continue;
+        }
         // Stop on first failure so ordering is preserved; remaining stay queued.
         const failure = syncFailureMessage(error);
         return {
           synced,
           error: failure.message,
           authExpired: failure.authExpired,
+          rejected,
         };
       }
     }
-    return { synced };
+    return { synced, rejected };
   })();
   return activeSync.finally(() => {
     activeSync = undefined;

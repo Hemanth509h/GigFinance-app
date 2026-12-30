@@ -1,6 +1,8 @@
 import axios from "axios";
 import {
   createLocalId,
+  getCachedKeys,
+  invalidateCache,
   enqueue,
   getCached,
   getPendingOutboxCount,
@@ -10,6 +12,7 @@ import {
   syncPending,
   type SyncResult,
 } from "./localData";
+import { applyRepayment, buildAnalytics, buildSummary } from "./localDashboard";
 import { getToken } from "./storage";
 
 export { onDataSynced, getPendingOutboxCount };
@@ -17,10 +20,9 @@ export type { SyncResult };
 
 const API_URL =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ||
-  "http://127.0.0.1:10000";
+  "https://gigfinance-api.hemanth509.workers.dev";
 
-/** Bound every request so pages cannot spin forever when the server stalls.
- * Render free-tier cold starts often exceed 12s, so keep this generous. */
+/** Bound every request so pages cannot spin forever when the server stalls. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export const client = axios.create({
@@ -66,6 +68,8 @@ async function mutateCollection(
   method: "post" | "patch" | "delete",
   url: string,
   data?: any,
+  /** What to store on the device, when it differs from what the API takes. */
+  local: any = data,
 ) {
   const current = (await getCached<any[]>(collection)) ?? [];
   const id = url.split("/").at(-1);
@@ -74,10 +78,10 @@ async function mutateCollection(
 
   if (method === "post") {
     localId = createLocalId();
-    responseData = { ...data, _id: localId, createdAt: new Date().toISOString() };
+    responseData = { ...local, _id: localId, createdAt: new Date().toISOString() };
     await setCached(collection, [responseData, ...current]);
   } else if (method === "patch") {
-    responseData = { ...(current.find((item) => item._id === id) ?? {}), ...data, _id: id };
+    responseData = { ...(current.find((item) => item._id === id) ?? {}), ...local, _id: id };
     await setCached(collection, current.map((item) => (item._id === id ? responseData : item)));
   } else {
     await setCached(collection, current.filter((item) => item._id !== id));
@@ -123,9 +127,7 @@ async function refreshCollection(
     return { data: next, changed };
   } catch (error) {
     // Keep whatever is already on-device; never leave the key empty mid-sync.
-    if (previous !== null) {
-      return { data: previous, changed: false };
-    }
+    // The caller reports the failure.
     throw error;
   }
 }
@@ -155,6 +157,36 @@ async function mutateCachedList(
   return { data: responseData };
 }
 
+/** Keep the loan's own balance in step with its repayments before a sync. */
+async function mutateRepayment(
+  loanId: string | number,
+  method: "post" | "patch" | "delete",
+  repaymentId?: string | number,
+  data?: any,
+) {
+  const key = `loan-repayments:${loanId}`;
+  const url = `/loans/${loanId}/repayments${repaymentId ? `/${repaymentId}` : ""}`;
+  const before = ((await getCached<any[]>(key)) ?? []).find(
+    (item) => item._id === repaymentId,
+  );
+  const result = await mutateCachedList(key, method, url, data);
+
+  const loans = (await getCached<any[]>("loans")) ?? [];
+  await setCached(
+    "loans",
+    loans.map((loan) => {
+      if (loan._id !== loanId) return loan;
+      let next = before ? applyRepayment(loan, before, -1) : loan;
+      if (method === "post") next = applyRepayment(next, data, 1);
+      if (method === "patch" && before) {
+        next = applyRepayment(next, { ...before, ...data }, 1);
+      }
+      return next;
+    }),
+  );
+  return result;
+}
+
 async function mutateCachedObject(key: string, url: string, data: any) {
   const current = (await getCached<any>(key)) ?? {};
   const next = { ...current, ...data };
@@ -174,6 +206,7 @@ export async function syncLocalData(): Promise<SyncResult> {
     // would overwrite rows that still have not been pushed.
     let updated = false;
     let pullError: string | undefined;
+    let pullAuthExpired = false;
     if (pendingAfterPush === 0 && !push.error) {
       const resources: [string, () => Promise<any>][] = [
         ["work-logs", () => client.get("/work-logs")],
@@ -183,6 +216,10 @@ export async function syncLocalData(): Promise<SyncResult> {
         ["dashboard-analytics", () => client.get("/dashboard/analytics")],
         ["profile", () => client.get("/auth/me")],
       ];
+      for (const key of await getCachedKeys("loan-repayments:")) {
+        const loanId = key.slice("loan-repayments:".length);
+        resources.push([key, () => client.get(`/loans/${loanId}/repayments`)]);
+      }
 
       const results = await Promise.allSettled(
         resources.map(async ([key, request]) => refreshCollection(key, request)),
@@ -192,13 +229,21 @@ export async function syncLocalData(): Promise<SyncResult> {
         (result) => result.status === "fulfilled" && result.value.changed,
       );
 
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed && failed.status === "rejected") {
-        const status = (failed.reason as { response?: { status?: number } })
-          ?.response?.status;
+      for (let index = 0; index < results.length; index += 1) {
+        const result = results[index];
+        if (result.status !== "rejected") continue;
+        const status = result.reason?.response?.status;
         if (status === 401 || status === 403) {
+          pullAuthExpired = true;
           pullError = "Session expired. Please log in again.";
+          break;
         }
+        const [key] = resources[index];
+        if (status === 404 && key.startsWith("loan-repayments:")) {
+          await invalidateCache(key); // The loan was deleted elsewhere.
+          continue;
+        }
+        pullError = "Some data could not be refreshed. Please try again.";
       }
     }
 
@@ -211,7 +256,8 @@ export async function syncLocalData(): Promise<SyncResult> {
       updated: updated || push.synced > 0,
       pending: pendingAfterPush,
       error: push.error || pullError,
-      authExpired: push.authExpired || Boolean(pullError),
+      authExpired: push.authExpired || pullAuthExpired,
+      rejected: push.rejected,
     };
     notifyDataSynced(result);
     return result;
@@ -279,11 +325,28 @@ export const api = {
   },
 
   // ==================== Dashboard ====================
-  getDashboardSummary: () =>
-    cachedRequest("dashboard-summary", () => client.get("/dashboard/summary")),
+  getDashboardSummary: async () => {
+    const [server, logs, expenses, loans] = await Promise.all([
+      cachedRequest("dashboard-summary", () => client.get("/dashboard/summary")),
+      api.getWorkLogs(),
+      api.getExpenses(),
+      api.getLoans(),
+    ]);
+    return {
+      data: buildSummary(server.data, logs.data, expenses.data, loans.data),
+    };
+  },
 
-  getAnalytics: () =>
-    cachedRequest("dashboard-analytics", () => client.get("/dashboard/analytics")),
+  getAnalytics: async () => {
+    const [server, logs, expenses] = await Promise.all([
+      cachedRequest("dashboard-analytics", () =>
+        client.get("/dashboard/analytics"),
+      ),
+      api.getWorkLogs(),
+      api.getExpenses(),
+    ]);
+    return { data: buildAnalytics(server.data, logs.data, expenses.data) };
+  },
 
   // ==================== Work Logs ====================
   getWorkLogs: () =>
@@ -316,47 +379,55 @@ export const api = {
     readCollection("loans", () => client.get("/loans")),
 
   createLoan: (data: any) =>
-    mutateCollection("loans", "post", "/loans", data),
+    mutateCollection("loans", "post", "/loans", data, {
+      ...data,
+      principalAmount: data.totalAmount,
+      amountPaid: 0,
+    }),
 
-  updateLoan: (id: string | number, data: any) =>
-    mutateCollection("loans", "patch", `/loans/${id}`, data),
+  updateLoan: async (id: string | number, data: any) => {
+    // The API takes the principal as totalAmount and adds the interest itself.
+    const loan = ((await getCached<any[]>("loans")) ?? []).find(
+      (item) => item._id === id,
+    );
+    const interest = loan?.principalAmount
+      ? Number(loan.totalAmount) - Number(loan.principalAmount)
+      : 0;
+    const local =
+      data.totalAmount === undefined
+        ? data
+        : {
+            ...data,
+            principalAmount: data.totalAmount,
+            totalAmount: Number(data.totalAmount) + interest,
+          };
+    return mutateCollection("loans", "patch", `/loans/${id}`, data, local);
+  },
 
-  deleteLoan: (id: string | number) =>
-    mutateCollection("loans", "delete", `/loans/${id}`),
+  deleteLoan: async (id: string | number) => {
+    const result = await mutateCollection("loans", "delete", `/loans/${id}`);
+    await invalidateCache(`loan-repayments:${id}`);
+    return result;
+  },
 
   // ==================== Loan Repayments ====================
   getLoanRepayments: (loanId: string | number) =>
     cachedRequest(`loan-repayments:${loanId}`, () => client.get(`/loans/${loanId}/repayments`)),
 
   addLoanRepayment: (loanId: string | number, data: any) =>
-    mutateCachedList(`loan-repayments:${loanId}`, "post", `/loans/${loanId}/repayments`, data),
+    mutateRepayment(loanId, "post", undefined, data),
 
   addLoanInterest: (loanId: string | number, data: any) =>
-    mutateCachedList(`loan-repayments:${loanId}`, "post", `/loans/${loanId}/repayments`, {
-      ...data,
-      type: "Interest",
-    }),
+    mutateRepayment(loanId, "post", undefined, { ...data, type: "Interest" }),
 
   updateLoanRepayment: (
     loanId: string | number,
     repaymentId: string | number,
     data: any,
-  ) =>
-    mutateCachedList(
-      `loan-repayments:${loanId}`,
-      "patch",
-      `/loans/${loanId}/repayments/${repaymentId}`,
-      data,
-    ),
+  ) => mutateRepayment(loanId, "patch", repaymentId, data),
 
   deleteLoanRepayment: (
     loanId: string | number,
     repaymentId: string | number,
-  ) =>
-    mutateCachedList(
-      `loan-repayments:${loanId}`,
-      "delete",
-      `/loans/${loanId}/repayments/${repaymentId}`,
-    ),
-
+  ) => mutateRepayment(loanId, "delete", repaymentId),
 };

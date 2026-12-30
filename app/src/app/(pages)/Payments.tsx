@@ -15,7 +15,6 @@ import {
 import { api } from "../../api";
 import {
   FormActions,
-  FormChoices,
   FormField,
   FormInput,
 } from "../../components/ui/FormControls";
@@ -24,6 +23,7 @@ import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
+import { formatMoney } from "../../utils/format";
 
 const Alert = { alert: showAlertToast };
 
@@ -33,12 +33,11 @@ function PaymentForm({ workEntry, onSubmit, onCancel }: any) {
     Number(workEntry?.amount || 0) - Number(workEntry?.amountPaid || 0),
   );
   const [amount, setAmount] = useState(String(remaining));
-  const [status, setStatus] = useState("Paid");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submit = async () => {
     const paid = Number(amount);
-    if (paid <= 0 || paid > remaining)
+    if (!(paid > 0) || paid > remaining)
       return setError(
         paid > remaining
           ? "Payment cannot exceed the outstanding balance."
@@ -46,7 +45,7 @@ function PaymentForm({ workEntry, onSubmit, onCancel }: any) {
       );
     setSubmitting(true);
     try {
-      await onSubmit({ amountPaid: paid, status });
+      await onSubmit({ amountPaid: paid });
     } finally {
       setSubmitting(false);
     }
@@ -59,13 +58,6 @@ function PaymentForm({ workEntry, onSubmit, onCancel }: any) {
           value={amount}
           onChangeText={setAmount}
           placeholder="Enter amount"
-        />
-      </FormField>
-      <FormField label="Payment status">
-        <FormChoices
-          value={status}
-          options={["Paid", "Partially Paid"]}
-          onChange={setStatus}
         />
       </FormField>
       <FormActions
@@ -187,7 +179,9 @@ export default function Payments() {
     .filter((l) => l.status === "Paid" || l.status === "Partially Paid")
     .reduce((sum, log) => {
       const paid = Number(log.amountPaid || 0);
-      return sum + (paid > 0 ? paid : Number(log.amount || 0));
+      return (
+        sum + (paid || (log.status === "Paid" ? Number(log.amount || 0) : 0))
+      );
     }, 0);
 
   const totalValue = totalReceived + totalPending;
@@ -200,21 +194,7 @@ export default function Payments() {
   );
   const paidLogs = logs.filter((log) => log && log.status === "Paid");
 
-  const formatCurrency = (amount: number) => {
-    const value = Number(amount || 0);
-    const locale =
-      currency === "INR" ? "en-IN" : currency === "USD" ? "en-US" : "en-US";
-    const symbol = currency === "INR" ? "₹" : currency === "USD" ? "$" : "$";
-    try {
-      return new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency,
-        maximumFractionDigits: 0,
-      }).format(value);
-    } catch (e) {
-      return `${symbol}${Math.round(value).toLocaleString()}`;
-    }
-  };
+  const formatCurrency = (amount: number) => formatMoney(amount, currency);
 
   const formatDate = (dateString: string) => {
     if (!dateString) return "No Date";
@@ -268,10 +248,8 @@ export default function Payments() {
 
   const submitPaymentForm = async ({
     amountPaid,
-    status,
   }: {
     amountPaid: number;
-    status: string;
   }) => {
     if (!selectedEntry) return;
     const totalPaidSoFar = Number(selectedEntry.amountPaid || 0) + amountPaid;
@@ -279,8 +257,7 @@ export default function Payments() {
       await api.updateWorkLog(selectedEntry._id, {
         amountPaid: totalPaidSoFar,
         status:
-          status ||
-          (totalPaidSoFar >= selectedEntry.amount ? "Paid" : "Partially Paid"),
+          totalPaidSoFar >= selectedEntry.amount ? "Paid" : "Partially Paid",
         datePaid: new Date().toISOString(),
       });
       setShowPaymentModal(false);
@@ -311,13 +288,22 @@ export default function Payments() {
       toast.error("Please enter a valid total amount.");
       return;
     }
+    if (!(parsedPaid >= 0) || parsedPaid > parsedAmount) {
+      toast.error("The amount received must be between 0 and the total.");
+      return;
+    }
 
     try {
       await api.updateWorkLog(editingWorkEntry._id, {
         client: editClient,
         amount: parsedAmount,
-        amountPaid: parsedPaid,
-        status: editStatus,
+        amountPaid: editStatus === "Paid" ? parsedAmount : parsedPaid,
+        status:
+          editStatus === "Paid" || parsedPaid === parsedAmount
+            ? "Paid"
+            : parsedPaid > 0
+              ? "Partially Paid"
+              : "Unpaid",
         description: editDescription,
       });
       toast.success("Work entry updated successfully.");
@@ -545,7 +531,7 @@ export default function Payments() {
                 </View>
               ) : (
                 pendingLogs.map((log) => {
-                  const remaining = log.amount - log.amountPaid;
+                  const remaining = Number(log.amount || 0) - Number(log.amountPaid || 0);
                   const isExpanded = !!expandedLogs[log._id];
 
                   return (

@@ -16,6 +16,7 @@ import { MetricTile } from "../../components/ui/MetricTile";
 import { ListSkeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
+import { formatMoney } from "../../utils/format";
 
 // ── Badge Component ──
 function Badge({ status }: { status: string }) {
@@ -297,20 +298,7 @@ export default function Dashboard() {
     }, []),
   );
 
-  const formatCurrency = (amount: number) => {
-    const locale =
-      currency === "INR" ? "en-IN" : currency === "USD" ? "en-US" : "en-US";
-    const symbol = currency === "INR" ? "₹" : currency === "USD" ? "$" : "$";
-    try {
-      return new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency,
-        maximumFractionDigits: 0,
-      }).format(amount);
-    } catch (e) {
-      return `${symbol}${Math.round(amount).toLocaleString()}`;
-    }
-  };
+  const formatCurrency = (amount: number) => formatMoney(amount, currency);
 
   const getMonthName = (date = new Date()) => {
     return date.toLocaleString("default", { month: "long" }).toUpperCase();
