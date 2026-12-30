@@ -2,6 +2,7 @@ import express from "express";
 
 import Expense from "../models/Expense.js";
 import { errorMessage } from "../utils/errors.js";
+import { pick } from "../utils/pick.js";
 
 const router = express.Router();
 router.get("/", async (req, res) => {
@@ -18,7 +19,7 @@ router.get("/", async (req, res) => {
 });
 router.post("/", async (req, res) => {
   const { date, category, amount, merchant, paymentMethod, description } =
-    req.body;
+    req.body ?? {};
   try {
     const expense = await Expense.create({
       userId: req.user!._id,
@@ -38,7 +39,14 @@ router.patch("/:id", async (req, res) => {
   try {
     const expense = await Expense.findOneAndUpdate(
       { _id: req.params.id, userId: req.user!._id },
-      req.body,
+      pick(req.body, [
+        "date",
+        "category",
+        "amount",
+        "merchant",
+        "paymentMethod",
+        "description",
+      ]),
       { new: true, runValidators: true },
     );
     if (!expense) return res.status(404).json({ message: "Expense not found" });

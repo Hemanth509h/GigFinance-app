@@ -4,6 +4,7 @@ import Loan from "../models/Loan.js";
 import Repayment from "../models/Repayment.js";
 import WorkEntry from "../models/WorkEntry.js";
 import { errorMessage } from "../utils/errors.js";
+import { pick } from "../utils/pick.js";
 
 const router = express.Router();
 
@@ -87,7 +88,7 @@ router.post("/", async (req, res) => {
     loanRepaymentAmount,
     loanRepaymentMethod,
     loanRepaymentNote,
-  } = req.body;
+  } = req.body ?? {};
   try {
     let amountPaid = req.body.amountPaid || 0;
     if (status === "Paid") amountPaid = amount;
@@ -137,13 +138,18 @@ router.patch("/:id", async (req, res) => {
       loanRepaymentAmount,
       loanRepaymentMethod,
       loanRepaymentNote,
-      ...updateData
-    } = req.body;
-    if (
-      updateData.status === "Paid" &&
-      (!updateData.amountPaid || updateData.amountPaid === 0)
-    ) {
-      updateData.amountPaid = entry.amount;
+    } = req.body ?? {};
+    const updateData = pick(req.body, [
+      "date",
+      "client",
+      "amount",
+      "description",
+      "status",
+      "amountPaid",
+      "datePaid",
+    ]);
+    if (updateData.status === "Paid" && !Number(updateData.amountPaid)) {
+      updateData.amountPaid = updateData.amount ?? entry.amount;
     }
     if (updateData.status === "Paid" && !updateData.datePaid) {
       updateData.datePaid = new Date();

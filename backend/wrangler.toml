@@ -1,0 +1,19 @@
+name = "gigfinance-api"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Secrets (set once with `wrangler secret put`): MONGODB_URI, JWT_SECRET
+[vars]
+NODE_ENV = "production"
+
+[[durable_objects.bindings]]
+name = "API"
+class_name = "MongoApi"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MongoApi"]
+
+[observability]
+enabled = true

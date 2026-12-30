@@ -19,8 +19,14 @@ router.get("/", async (req, res) => {
 
 // Create a new loan
 router.post("/", async (req, res) => {
-  const { lenderName, totalAmount, monthlyInterest, startDate, status } =
-    req.body;
+  const {
+    lenderName,
+    totalAmount,
+    monthlyInterest,
+    startDate,
+    status,
+    description,
+  } = req.body ?? {};
   try {
     const amount = parseFloat(totalAmount);
     const newLoan = new Loan({
@@ -31,6 +37,7 @@ router.post("/", async (req, res) => {
       monthlyInterest: monthlyInterest ? parseFloat(monthlyInterest) : 0,
       startDate,
       status,
+      description,
     });
     await newLoan.save();
     res.status(201).json(newLoan);
@@ -61,7 +68,8 @@ router.get("/:id/repayments", async (req, res) => {
 
 // Add a repayment or interest charge to a loan
 router.post("/:id/repayments", async (req, res) => {
-  const { amount, date, method, status, type, note, workEntryId } = req.body;
+  const { amount, date, method, status, type, note, workEntryId } =
+    req.body ?? {};
   const entryType = type || "Repayment";
   try {
     const loan = await Loan.findOne({
@@ -95,6 +103,7 @@ router.post("/:id/repayments", async (req, res) => {
       // Lock in principalAmount before raising totalAmount (safety net for older records)
       if (!loan.principalAmount) loan.principalAmount = loan.totalAmount;
       loan.totalAmount += Number(amount);
+      if (loan.amountPaid < loan.totalAmount) loan.status = "Active";
     } else if (status === "Success" || !status) {
       // Repayment reduces balance
       loan.amountPaid += Number(amount);
@@ -189,6 +198,7 @@ router.delete("/:id/repayments/:repaymentId", async (req, res) => {
     const entryType = repayment.type || "Repayment";
     if (entryType === "Interest") {
       loan.totalAmount -= Number(repayment.amount);
+      if (loan.amountPaid >= loan.totalAmount) loan.status = "Repaid";
     } else if (repayment.status === "Success" || !repayment.status) {
       loan.amountPaid -= Number(repayment.amount);
       if (loan.amountPaid < loan.totalAmount) loan.status = "Active";
@@ -211,14 +221,21 @@ router.patch("/:id", async (req, res) => {
     });
     if (!loan) return res.status(404).json({ message: "Loan not found" });
 
-    const { lenderName, totalAmount, monthlyInterest, startDate, status } =
-      req.body;
+    const {
+      lenderName,
+      totalAmount,
+      monthlyInterest,
+      startDate,
+      status,
+      description,
+    } = req.body ?? {};
 
     if (lenderName !== undefined) loan.lenderName = lenderName;
     if (monthlyInterest !== undefined)
       loan.monthlyInterest = parseFloat(monthlyInterest) || 0;
     if (startDate !== undefined) loan.startDate = startDate;
     if (status !== undefined) loan.status = status;
+    if (description !== undefined) loan.description = description;
 
     if (totalAmount !== undefined) {
       const newPrincipal = parseFloat(totalAmount);
@@ -244,6 +261,7 @@ router.delete("/:id", async (req, res) => {
       userId: req.user._id,
     });
     if (!loan) return res.status(404).json({ message: "Loan not found" });
+    await Repayment.deleteMany({ loanId: loan._id });
     res.json({ message: "Loan deleted" });
   } catch (error: any) {
     res.status(500).json({ message: error.message });

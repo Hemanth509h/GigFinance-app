@@ -17,11 +17,13 @@ router.get("/summary", async (req, res) => {
   try {
     const userId = req.user!._id,
       { start, end } = getMonthRange();
+    const loanIds = (await Loan.find({ userId }).select("_id")).map(
+      (loan) => loan._id,
+    );
     const [
       entries,
       pending,
       loans,
-      allLoans,
       repayments,
       expenses,
       recentWork,
@@ -35,14 +37,18 @@ router.get("/summary", async (req, res) => {
         date: { $gte: start, $lt: end },
       }),
       Loan.find({ userId, status: "Active" }),
-      Loan.find({ userId }).select("_id"),
-      Repayment.find({ date: { $gte: start, $lt: end } }),
+      Repayment.find({
+        loanId: { $in: loanIds },
+        date: { $gte: start, $lt: end },
+      }),
       Expense.find({ userId, date: { $gte: start, $lt: end } }),
       WorkEntry.find({ userId }).sort({ createdAt: -1 }).limit(5),
-      Repayment.find().sort({ createdAt: -1 }).limit(5).populate("loanId"),
+      Repayment.find({ loanId: { $in: loanIds } })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .populate("loanId"),
       Expense.find({ userId }).sort({ createdAt: -1 }).limit(5),
     ]);
-    const loanIds = new Set(allLoans.map((loan) => loan._id.toString()));
     const earned = entries.reduce(
       (total, entry) =>
         total +
@@ -68,7 +74,6 @@ router.get("/summary", async (req, res) => {
     const totalRepaidThisMonth = repayments
       .filter(
         (item) =>
-          loanIds.has(item.loanId.toString()) &&
           (!item.status || item.status === "Success") &&
           item.type !== "Interest",
       )
@@ -83,15 +88,11 @@ router.get("/summary", async (req, res) => {
         data: item,
         date: item.createdAt,
       })),
-      ...recentRepayments
-        .filter((item) =>
-          loanIds.has(item.loanId._id?.toString() ?? item.loanId.toString()),
-        )
-        .map((item) => ({
-          type: "repayment",
-          data: item,
-          date: item.createdAt,
-        })),
+      ...recentRepayments.map((item) => ({
+        type: "repayment",
+        data: item,
+        date: item.createdAt,
+      })),
       ...recentExpenses.map((item) => ({
         type: "expense",
         data: item,

@@ -1,17 +1,12 @@
-import http from "node:http";
-
-import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
-import mongoose from "mongoose";
 
+import { connectDatabase } from "./config/db.js";
 import { requireApiAuth } from "./middleware/auth.js";
 import authRoutes from "./routes/auth.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import expenseRoutes from "./routes/expenses.js";
 import loanRoutes from "./routes/loans.js";
 import workEntryRoutes from "./routes/workEntries.js";
-
-dotenv.config({ quiet: true });
 
 const app = express();
 
@@ -46,7 +41,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
 app.use(express.json());
 
-// Public health checks (Render port / health probes) — no auth, no DB.
+// Public health checks — no auth, no DB.
 app.get("/", (_req: Request, res: Response) => {
   res.status(200).json({ status: "ok" });
 });
@@ -55,38 +50,25 @@ app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({ status: "ok" });
 });
 
-async function connectDatabase(): Promise<void> {
-  let uri: string | undefined = process.env.MONGODB_URI;
-
-  if (!uri) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("MONGODB_URI must be set in production.");
-    }
-
-    const { MongoMemoryServer } = await import("mongodb-memory-server");
-    const mongod = await MongoMemoryServer.create({
-      binary: {
-        version: "7.0.5",
-      },
-    });
-
-    uri = mongod.getUri();
-  }
-
-  await mongoose.connect(uri);
-}
-
 // ================================
 // API Routes (auth required unless public allowlist)
 // ================================
 
-app.use("/api", requireApiAuth);
-
 app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({
-    status: "ok",
-  });
+  res.json({ status: "ok" });
 });
+
+// Everything below needs the database.
+app.use("/api", async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    await connectDatabase();
+    next();
+  } catch (error) {
+    console.error("Database connection failed:", error);
+    res.status(503).json({ message: "Database unavailable. Try again shortly." });
+  }
+});
+app.use("/api", requireApiAuth);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/work-logs", workEntryRoutes);
@@ -94,35 +76,25 @@ app.use("/api/expenses", expenseRoutes);
 app.use("/api/loans", loanRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 
-// ================================
-// Start Server
-// ================================
-
-const PORT: number = Number(process.env.PORT) || 10000;
-
-async function start(): Promise<void> {
-  if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
-    throw new Error("JWT_SECRET must be set in production.");
-  }
-
-  const server = http.createServer(app);
-
-  // Bind immediately so Render's port scanner detects an open port
-  // even if MongoDB is still connecting.
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(PORT, "0.0.0.0", () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-
-  await connectDatabase();
-}
-
-start().catch((err: unknown) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({ message: "Not found." });
 });
+
+// Malformed JSON and anything a route did not handle: answer in JSON, not HTML.
+app.use(
+  (
+    error: Error & { status?: number },
+    _req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    if (res.headersSent) return next(error);
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status === 500) console.error("Unhandled error:", error);
+    res.status(status).json({
+      message: status === 500 ? "Internal server error." : "Invalid request.",
+    });
+  },
+);
 
 export default app;

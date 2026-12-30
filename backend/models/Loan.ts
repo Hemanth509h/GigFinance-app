@@ -34,6 +34,12 @@ const loanSchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
+  description: {
+    type: String,
+    default: '',
+    trim: true,
+    maxlength: 500,
+  },
 }, { timestamps: true });
 
 export default mongoose.model('Loan', loanSchema);

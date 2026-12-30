@@ -27,3 +27,7 @@ pnpm-debug.*
 # local Mongo / temp
 *.tmp
 coverage/
+
+# Cloudflare Wrangler
+.wrangler/
+.dev.vars

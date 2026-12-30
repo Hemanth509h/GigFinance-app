@@ -33,15 +33,21 @@ export const protect = async (
   if (!header || !header.startsWith("Bearer ")) {
     return res.status(401).json({ message: "Not authenticated." });
   }
+  let userId: string;
   try {
-    const token = header.split(" ")[1];
-    const decoded = jwt.verify(token, getJwtSecret()) as { id: string };
-    req.user = await User.findById(decoded.id).select("-password");
-    if (!req.user) return res.status(401).json({ message: "User not found." });
-    next();
+    userId = (jwt.verify(header.slice(7), getJwtSecret()) as { id: string }).id;
   } catch {
-    res.status(401).json({ message: "Invalid or expired token." });
+    return res.status(401).json({ message: "Invalid or expired token." });
   }
+  try {
+    req.user = await User.findById(userId).select("-password");
+  } catch (error) {
+    // A database problem is not an expired session: 401 would log the user out.
+    console.error("Auth lookup failed:", error);
+    return res.status(503).json({ message: "Service unavailable. Try again." });
+  }
+  if (!req.user) return res.status(401).json({ message: "User not found." });
+  next();
 };
 
 /** Require auth for every /api route except the public allowlist. */
