@@ -393,15 +393,22 @@ export const api = {
     const interest = loan?.principalAmount
       ? Number(loan.totalAmount) - Number(loan.principalAmount)
       : 0;
+    // A bigger loan is owed again, even if the smaller one was paid off.
+    const raised =
+      data.totalAmount !== undefined &&
+      Number(data.totalAmount) >
+        Number(loan?.principalAmount || loan?.totalAmount || 0) &&
+      Number(data.totalAmount) + interest > Number(loan?.amountPaid || 0);
+    const sent = raised ? { ...data, status: "Active" } : data;
     const local =
-      data.totalAmount === undefined
-        ? data
+      sent.totalAmount === undefined
+        ? sent
         : {
-            ...data,
-            principalAmount: data.totalAmount,
-            totalAmount: Number(data.totalAmount) + interest,
+            ...sent,
+            principalAmount: sent.totalAmount,
+            totalAmount: Number(sent.totalAmount) + interest,
           };
-    return mutateCollection("loans", "patch", `/loans/${id}`, data, local);
+    return mutateCollection("loans", "patch", `/loans/${id}`, sent, local);
   },
 
   deleteLoan: async (id: string | number) => {

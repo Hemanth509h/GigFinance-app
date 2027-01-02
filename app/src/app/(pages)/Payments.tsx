@@ -21,6 +21,7 @@ import {
 import { FormModal } from "../../components/ui/FormModal";
 import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
+import { ClientBalances } from "../../components/ClientBalances";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
 import { formatMoney } from "../../utils/format";
@@ -410,6 +411,8 @@ export default function Payments() {
             />
           }
         >
+          <ClientBalances logs={logs} format={formatCurrency} />
+
           {/* Summary Cards */}
           <View style={styles.summaryGrid}>
             {/* Pending Card */}

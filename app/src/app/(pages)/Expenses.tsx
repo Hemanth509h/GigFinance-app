@@ -21,9 +21,13 @@ import { FormModal } from "../../components/ui/FormModal";
 import { MetricTile } from "../../components/ui/MetricTile";
 import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
+import { CategoryBudgets } from "../../components/CategoryBudgets";
+import { SearchBar } from "../../components/SearchBar";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
 import { formatMoney, isValidDate, localToday } from "../../utils/format";
+import { shareCsv } from "../../utils/exportCsv";
+import { expenseCsv, matchesSearch } from "../../utils/insights";
 
 const Alert = { alert: showAlertToast };
 
@@ -164,6 +168,8 @@ export default function Expenses() {
     [key: string]: boolean;
   }>({});
 
+  const [search, setSearch] = useState("");
+
   // Month Selector State
   const [selectedMonth, setSelectedMonth] = useState(
     localToday().slice(0, 7), // "YYYY-MM"
@@ -275,6 +281,34 @@ export default function Expenses() {
     }
     const newMonthStr = String(newMonth).padStart(2, "0");
     setSelectedMonth(`${newYear}-${newMonthStr}`);
+  };
+
+  // A search looks through every month, not just the selected one.
+  const query = search.trim();
+  const listedExpenses = query
+    ? expenses.filter((exp) =>
+        matchesSearch(query, [
+          exp.merchant,
+          exp.category,
+          exp.paymentMethod,
+          exp.description,
+          String(exp.date).slice(0, 10),
+          exp.amount,
+        ]),
+      )
+    : filteredExpenses;
+
+  const handleExport = async () => {
+    if (!expenses.length) {
+      toast.error("There are no expenses to export.");
+      return;
+    }
+    try {
+      await shareCsv("expenses", expenseCsv(expenses));
+    } catch (error) {
+      console.error("Export failed", error);
+      toast.error("Could not export your expenses.");
+    }
   };
 
   // Group expenses by date
@@ -407,9 +441,18 @@ export default function Expenses() {
           <Text style={styles.headerTitle}>Expenses</Text>
           <Text style={styles.headerSubtitle}>Daily Spend Tracking</Text>
         </View>
-        <TouchableOpacity onPress={handleRefresh} style={styles.refreshButton}>
-          <Ionicons name="refresh-outline" size={18} color="#ef4444" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity
+            onPress={handleExport}
+            style={styles.refreshButton}
+            accessibilityLabel="Export CSV"
+          >
+            <Ionicons name="share-outline" size={18} color="#ef4444" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleRefresh} style={styles.refreshButton}>
+            <Ionicons name="refresh-outline" size={18} color="#ef4444" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {loading && !refreshing ? (
@@ -483,22 +526,37 @@ export default function Expenses() {
             />
           </View>
 
+          <CategoryBudgets
+            categories={EXPENSE_CATEGORIES}
+            expenses={expenses}
+            month={selectedMonth}
+            format={formatCurrency}
+          />
+
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Search all expenses"
+          />
+
           {/* Section Header */}
           <View style={styles.sectionHeader}>
             <Ionicons name="list-outline" size={16} color="#94a3b8" />
-            <Text style={styles.sectionTitle}>Expense Log</Text>
+            <Text style={styles.sectionTitle}>
+              {query ? `Results in all months (${listedExpenses.length})` : "Expense Log"}
+            </Text>
           </View>
 
           {/* Expenses List Grouped by Date */}
           <View style={styles.listContainer}>
-            {filteredExpenses.length === 0 ? (
+            {listedExpenses.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyText}>
-                  No expenses found for this month.
+                  {query ? "No expenses match your search." : "No expenses found for this month."}
                 </Text>
               </View>
             ) : (
-              Object.entries(groupExpensesByDate(filteredExpenses)).map(
+              Object.entries(groupExpensesByDate(listedExpenses)).map(
                 ([dateLabel, dayExpenses]: [string, any]) => {
                   const dailyTotal = dayExpenses.reduce(
                     (sum: number, e: any) => sum + Number(e.amount || 0),

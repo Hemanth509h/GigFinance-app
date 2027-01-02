@@ -133,6 +133,47 @@ function LoanForm({ initialData, onSubmit, onCancel }: any) {
     </>
   );
 }
+function BorrowMoreForm({ loan, format, onSubmit, onCancel }: any) {
+  const [extra, setExtra] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const principal = Number(loan?.principalAmount || loan?.totalAmount || 0);
+  const added = Number(extra);
+  const submit = async () => {
+    if (!(added > 0))
+      return setError("Enter an amount greater than zero.");
+    setError("");
+    setSubmitting(true);
+    try {
+      await onSubmit(principal + added);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return (
+    <>
+      <FormField label="Extra amount borrowed *" error={error}>
+        <FormInput
+          keyboardType="decimal-pad"
+          value={extra}
+          onChangeText={setExtra}
+          placeholder="Amount to add"
+        />
+      </FormField>
+      <FormField
+        label={`Principal: ${format(principal)} → ${format(principal + (added > 0 ? added : 0))}`}
+      >
+        {null}
+      </FormField>
+      <FormActions
+        submitLabel="Add to loan"
+        onSubmit={submit}
+        onCancel={onCancel}
+        submitting={submitting}
+      />
+    </>
+  );
+}
 function RepaymentForm({
   loan,
   initialData,
@@ -306,6 +347,8 @@ export default function Loan() {
   const [loans, setLoans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  const [borrowingLoan, setBorrowingLoan] = useState<any>(null);
 
   // Expanded states
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
@@ -785,6 +828,18 @@ export default function Loan() {
       console.error("Failed to save interest", error);
       toast.error("Failed to save interest charge.");
       setLoading(false);
+    }
+  };
+
+  const submitBorrowMore = async (principal: number) => {
+    try {
+      await api.updateLoan(borrowingLoan._id, { totalAmount: principal });
+      toast.success("Loan amount increased.");
+      setBorrowingLoan(null);
+      fetchLoans();
+    } catch (error) {
+      console.error("Failed to increase loan", error);
+      toast.error("Failed to increase the loan.");
     }
   };
 
@@ -1699,6 +1754,19 @@ export default function Loan() {
                         )}
                       </View>
 
+                      {/* Shown for repaid loans too: you can borrow again */}
+                      <View style={styles.bodyActionsRow}>
+                        <TouchableOpacity
+                          style={styles.btnRecordRepayment}
+                          onPress={() => setBorrowingLoan(loan)}
+                        >
+                          <Ionicons name="cash-outline" size={16} color="#ffffff" />
+                          <Text style={styles.btnRecordRepaymentText}>
+                            Borrow more
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
                       {/* Expand/Hide History Button */}
                       <TouchableOpacity
                         style={styles.btnToggleHistory}
@@ -1879,6 +1947,22 @@ export default function Loan() {
               onSubmit={submitLoanForm}
               onCancel={() => setShowLoanModal(false)}
             />
+      </FormModal>
+
+      <FormModal
+        visible={!!borrowingLoan}
+        title="Borrow more"
+        subtitle={borrowingLoan?.lenderName ? `from ${borrowingLoan.lenderName}` : undefined}
+        onClose={() => setBorrowingLoan(null)}
+      >
+        {borrowingLoan ? (
+          <BorrowMoreForm
+            loan={borrowingLoan}
+            format={formatCurrency}
+            onSubmit={submitBorrowMore}
+            onCancel={() => setBorrowingLoan(null)}
+          />
+        ) : null}
       </FormModal>
 
       {/* Modal: Record Repayment */}

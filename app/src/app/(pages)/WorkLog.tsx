@@ -21,9 +21,12 @@ import { FormModal } from "../../components/ui/FormModal";
 import { MetricTile } from "../../components/ui/MetricTile";
 import { ListSkeleton } from "../../components/ui/Skeleton";
 import { showAlertToast, toast } from "../../components/ui/Toast";
+import { SearchBar } from "../../components/SearchBar";
 import { useAuth } from "../../context/AuthContext";
 import { useReloadOnSync } from "../../hooks/useReloadOnSync";
 import { formatMoney, isValidDate, localToday } from "../../utils/format";
+import { shareCsv } from "../../utils/exportCsv";
+import { workLogCsv, matchesSearch } from "../../utils/insights";
 
 const Alert = { alert: showAlertToast };
 
@@ -197,6 +200,8 @@ export default function WorkLog() {
     {},
   );
 
+  const [search, setSearch] = useState("");
+
   // Month Selector State
   const [selectedMonth, setSelectedMonth] = useState(
     localToday().slice(0, 7), // "YYYY-MM"
@@ -295,6 +300,33 @@ export default function WorkLog() {
     }
     const newMonthStr = String(newMonth).padStart(2, "0");
     setSelectedMonth(`${newYear}-${newMonthStr}`);
+  };
+
+  // A search looks through every month, not just the selected one.
+  const query = search.trim();
+  const listedLogs = query
+    ? logs.filter((log) =>
+        matchesSearch(query, [
+          log.client,
+          log.description,
+          log.status,
+          String(log.date).slice(0, 10),
+          log.amount,
+        ]),
+      )
+    : filteredLogs;
+
+  const handleExport = async () => {
+    if (!logs.length) {
+      toast.error("There are no work entries to export.");
+      return;
+    }
+    try {
+      await shareCsv("work-log", workLogCsv(logs));
+    } catch (error) {
+      console.error("Export failed", error);
+      toast.error("Could not export your work log.");
+    }
   };
 
   // Group logs by month and week
@@ -456,9 +488,18 @@ export default function WorkLog() {
           <Text style={styles.headerTitle}>Work Log</Text>
           <Text style={styles.headerSubtitle}>Monthly Productivity Logs</Text>
         </View>
-        <TouchableOpacity onPress={handleRefresh} style={styles.refreshButton}>
-          <Ionicons name="refresh-outline" size={18} color="#10b981" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity
+            onPress={handleExport}
+            style={styles.refreshButton}
+            accessibilityLabel="Export CSV"
+          >
+            <Ionicons name="share-outline" size={18} color="#10b981" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleRefresh} style={styles.refreshButton}>
+            <Ionicons name="refresh-outline" size={18} color="#10b981" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {loading && !refreshing ? (
@@ -528,24 +569,35 @@ export default function WorkLog() {
             />
           </View>
 
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Search all work entries"
+          />
+
           {/* Section Header */}
           <View style={styles.sectionHeader}>
             <Ionicons name="document-text-outline" size={16} color="#94a3b8" />
-            <Text style={styles.sectionTitle}>Activity Log</Text>
+            <Text style={styles.sectionTitle}>
+              {query ? `Results in all months (${listedLogs.length})` : "Activity Log"}
+            </Text>
           </View>
 
           {/* Activity List */}
           <View style={styles.listContainer}>
-            {filteredLogs.length === 0 ? (
+            {listedLogs.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyText}>
-                  No work logs found for this month.
+                  {query ? "No work entries match your search." : "No work logs found for this month."}
                 </Text>
               </View>
             ) : (
-              Object.entries(groupLogsByMonthAndWeek(filteredLogs)).map(
+              Object.entries(groupLogsByMonthAndWeek(listedLogs)).map(
                 ([monthYear, weeks]: [string, any]) => (
                   <View key={monthYear} style={styles.historyGroup}>
+                    {query ? (
+                      <Text style={styles.sectionTitle}>{monthYear}</Text>
+                    ) : null}
                     {Object.entries(weeks)
                       .sort((a, b) => b[0].localeCompare(a[0]))
                       .map(([weekLabel, weekLogs]: [string, any]) => {
